@@ -46,3 +46,19 @@ app.*.map.json
 
 # Widget Preview related
 .widget_preview/
+
+# Flutter build files
+build/
+builds/
+
+# Flutter generated files
+.dart_tool/
+.packages
+
+# Android generated files
+android/.gradle/
+android/app/build/
+
+# iOS generated files
+ios/Flutter/Flutter.framework/
+ios/Flutter/App.framework/
