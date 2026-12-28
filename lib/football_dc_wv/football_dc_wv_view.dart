@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:webview_flutter/webview_flutter.dart';
@@ -8,130 +10,164 @@ const _webGameUrl = String.fromEnvironment(
 );
 
 class FootballDcWvView extends StatefulWidget {
-  const FootballDcWvView({super.key});
-
+  const FootballDcWvView({super.key, this.url = _webGameUrl});
+  final String url;
   @override
   State<FootballDcWvView> createState() => _FootballDcWvViewState();
 }
 
 class _FootballDcWvViewState extends State<FootballDcWvView> {
-  late final WebViewController _controller;
-  int _progress = 0;
-  String? _loadError;
+  late WebViewController _controller;
+  Timer? _timeout;
+  final _progress = ValueNotifier<int>(0);
+  bool _failed = false;
+  bool _goingBack = false;
+  bool get vi =>
+      View.of(context).platformDispatcher.locale.languageCode == 'vi';
 
   @override
   void initState() {
     super.initState();
-    _controller = WebViewController()
-      ..setJavaScriptMode(JavaScriptMode.unrestricted)
-      ..setBackgroundColor(const Color(0xff071512))
-      ..setNavigationDelegate(
-        NavigationDelegate(
-          onProgress: (progress) {
-            if (mounted) setState(() => _progress = progress);
-          },
-          onPageStarted: (_) {
-            if (!mounted) return;
-            setState(() {
-              _loadError = null;
-              _progress = 0;
-            });
-          },
-          onPageFinished: (_) {
-            if (!mounted) return;
-            setState(() => _progress = 100);
-          },
-          onWebResourceError: (error) {
-            if (error.isForMainFrame != true || !mounted) return;
-            setState(() => _loadError = error.description);
-          },
-        ),
-      )
-      ..loadRequest(Uri.parse(_webGameUrl));
+
+    _load();
   }
 
-  Future<void> _handleBack() async {
-    if (await _controller.canGoBack()) {
-      await _controller.goBack();
-    } else {
-      await SystemNavigator.pop();
+  @override
+  void dispose() {
+    _timeout?.cancel();
+    _progress.dispose();
+    super.dispose();
+  }
+
+  void _watch() {
+    _timeout?.cancel();
+    _timeout = Timer(const Duration(seconds: 25), _fail);
+  }
+
+  void _fail() {
+    _timeout?.cancel();
+    if (mounted && !_failed) setState(() => _failed = true);
+  }
+
+  Future<void> _load() async {
+    // A fresh controller isolates retry callbacks from a timed-out request.
+    final c = WebViewController();
+    _controller = c;
+    bool active() => mounted && identical(c, _controller) && !_failed;
+    _watch();
+    try {
+      // Configure independent platform settings before requesting the page.
+      await Future.wait<void>([
+        c.setJavaScriptMode(JavaScriptMode.unrestricted),
+        c.setBackgroundColor(const Color(0xff071512)),
+        c.setNavigationDelegate(
+          NavigationDelegate(
+            onPageStarted: (_) {
+              if (!active()) return;
+              _watch();
+              _progress.value = 0;
+            },
+            onProgress: (p) {
+              if (active() && _timeout?.isActive == true) _progress.value = p;
+            },
+            onPageFinished: (_) {
+              if (!active()) return;
+              _timeout?.cancel();
+              _progress.value = 100;
+            },
+            onWebResourceError: (e) {
+              if (active() && e.isForMainFrame == true) _fail();
+            },
+          ),
+        ),
+      ]);
+      if (active()) await c.loadRequest(Uri.parse(widget.url));
+    } catch (_) {
+      if (active()) _fail();
+    }
+  }
+
+  Future<void> _back() async {
+    if (_goingBack) return;
+    _goingBack = true;
+    try {
+      final c = _controller;
+      final back = !_failed && await c.canGoBack();
+      if (!mounted || c != _controller) return;
+      if (back) {
+        await c.goBack();
+      } else {
+        await SystemNavigator.pop();
+      }
+    } finally {
+      _goingBack = false;
     }
   }
 
   @override
   Widget build(BuildContext context) => PopScope(
-    canPop: false,
-    onPopInvokedWithResult: (didPop, _) {
-      if (!didPop) _handleBack();
-    },
-    child: Scaffold(
-      backgroundColor: const Color(0xff071512),
-      body: SafeArea(
-        child: Stack(
-          children: [
-            WebViewWidget(controller: _controller),
-            if (_progress < 100 && _loadError == null)
-              Align(
-                alignment: Alignment.topCenter,
-                child: LinearProgressIndicator(
-                  value: _progress == 0 ? null : _progress / 100,
-                  minHeight: 2,
-                  color: const Color(0xffc7f36b),
-                  backgroundColor: Colors.transparent,
-                ),
-              ),
-            if (_loadError != null)
-              Positioned.fill(
-                child: ColoredBox(
-                  color: const Color(0xff071512),
-                  child: Center(
-                    child: Padding(
-                      padding: const EdgeInsets.all(28),
+        canPop: false,
+        onPopInvokedWithResult: (didPop, _) {
+          if (!didPop) _back();
+        },
+        child: Scaffold(
+          body: SafeArea(
+            child: _failed
+                ? Center(
+                    child: SingleChildScrollView(
+                      padding: const EdgeInsets.all(24),
                       child: Column(
                         mainAxisSize: MainAxisSize.min,
                         children: [
-                          const Icon(
-                            Icons.wifi_off,
-                            size: 42,
-                            color: Color(0xffc7f36b),
-                          ),
+                          Image.asset('assets/crest.png',
+                              width: 110, cacheWidth: 330),
                           const SizedBox(height: 16),
-                          const Text(
-                            'Could not load Football DC WV',
-                            style: TextStyle(
-                              color: Colors.white,
-                              fontSize: 18,
-                              fontWeight: FontWeight.w700,
-                            ),
-                            textAlign: TextAlign.center,
-                          ),
-                          const SizedBox(height: 8),
                           Text(
-                            _loadError!,
-                            style: const TextStyle(color: Colors.white70),
+                            vi
+                                ? 'Không tải được trang. Kiểm tra kết nối và thử lại.'
+                                : 'Page unavailable. Check your connection and try again.',
                             textAlign: TextAlign.center,
                           ),
                           const SizedBox(height: 20),
                           FilledButton.icon(
                             onPressed: () {
                               setState(() {
-                                _loadError = null;
-                                _progress = 0;
+                                _failed = false;
+                                _progress.value = 0;
                               });
-                              _controller.reload();
+                              _load();
                             },
                             icon: const Icon(Icons.refresh),
-                            label: const Text('Try again'),
+                            label: Text(vi ? 'Thử lại' : 'Try again'),
                           ),
                         ],
                       ),
                     ),
+                  )
+                : Stack(
+                    fit: StackFit.expand,
+                    children: [
+                      WebViewWidget(
+                        key: ObjectKey(_controller),
+                        controller: _controller,
+                      ),
+                      // Keep platform view updates independent of load progress.
+                      ValueListenableBuilder<int>(
+                        valueListenable: _progress,
+                        builder: (_, progress, child) => progress >= 100
+                            ? const SizedBox.shrink()
+                            : IgnorePointer(
+                                child: Align(
+                                alignment: Alignment.topCenter,
+                                child: LinearProgressIndicator(
+                                  minHeight: 2,
+                                  value: progress == 0 ? null : progress / 100,
+                                ),
+                              )),
+                      ),
+                    ],
                   ),
-                ),
-              ),
-          ],
+          ),
         ),
-      ),
-    ),
-  );
+      );
 }
